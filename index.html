@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f4f2">
+  <meta name="description" content="깜빡 - 요일, 날씨, 일회성 일정에 맞춰 외출 준비물을 확인하는 체크리스트">
+  <title>깜빡 - 외출 체크리스트</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎒</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <!-- 상단 헤더 -->
+    <header class="app-header">
+      <h1 class="logo">깜빡<span class="logo-dot">.</span></h1>
+      <span class="logo-sub">외출 체크리스트</span>
+    </header>
+
+    <main>
+      <!-- ===== 1. 오늘의 체크 ===== -->
+      <section id="view-today" class="view active" aria-labelledby="tab-today">
+        <div class="today-card">
+          <div class="today-date-wrap">
+            <p id="today-date" class="today-date"></p>
+            <p id="today-weekday" class="today-weekday"></p>
+          </div>
+          <div id="weather" class="weather" aria-live="polite">
+            <span class="weather-msg">⏳ 날씨 불러오는 중…</span>
+          </div>
+        </div>
+
+        <button id="btn-leave" class="btn-leave" type="button" data-action="open-modal">
+          🚪 지금 외출하기
+          <span class="btn-leave-sub">현관 NFC 태그 시뮬레이션</span>
+        </button>
+
+        <div id="today-list"></div>
+      </section>
+
+      <!-- ===== 2. 아이템 관리 ===== -->
+      <section id="view-manage" class="view" aria-labelledby="tab-manage">
+        <form id="add-form" class="card add-form" novalidate>
+          <h2 class="card-title">➕ 아이템 추가</h2>
+
+          <label class="field-label" for="item-name">이름</label>
+          <input id="item-name" class="text-input" type="text" maxlength="30"
+                 placeholder="예: 지갑, 반납할 책" autocomplete="off">
+
+          <span class="field-label">종류</span>
+          <div class="type-select" role="radiogroup" aria-label="아이템 종류">
+            <label class="type-option">
+              <input type="radio" name="type" value="always" checked>
+              <span><b>🔁 항상</b><small>매번</small></span>
+            </label>
+            <label class="type-option">
+              <input type="radio" name="type" value="weekly">
+              <span><b>📅 요일별</b><small>정한 요일</small></span>
+            </label>
+            <label class="type-option">
+              <input type="radio" name="type" value="once">
+              <span><b>1️⃣ 일회성</b><small>한 번만</small></span>
+            </label>
+          </div>
+
+          <div id="day-picker" class="day-picker-wrap" hidden>
+            <span class="field-label">요일</span>
+            <div class="day-picker">
+              <label><input type="checkbox" name="day" value="1"><span>월</span></label>
+              <label><input type="checkbox" name="day" value="2"><span>화</span></label>
+              <label><input type="checkbox" name="day" value="3"><span>수</span></label>
+              <label><input type="checkbox" name="day" value="4"><span>목</span></label>
+              <label><input type="checkbox" name="day" value="5"><span>금</span></label>
+              <label><input type="checkbox" name="day" value="6"><span>토</span></label>
+              <label><input type="checkbox" name="day" value="0"><span>일</span></label>
+            </div>
+          </div>
+
+          <p id="form-error" class="form-error" role="alert"></p>
+          <button type="submit" class="btn-primary">추가하기</button>
+        </form>
+
+        <div id="manage-list"></div>
+      </section>
+
+      <!-- ===== 3. 기록 ===== -->
+      <section id="view-history" class="view" aria-labelledby="tab-history">
+        <div class="card">
+          <h2 class="card-title">📊 자주 까먹는 물건</h2>
+          <p class="card-desc">오늘의 체크에서 "까먹었어요"를 누르면 기록돼요. 3번 이상이면 ⚠ 표시와 함께 맨 위로 올라가요.</p>
+          <div id="forget-chart"></div>
+        </div>
+        <div class="card">
+          <h2 class="card-title">🕒 최근 기록</h2>
+          <ul id="forget-log" class="forget-log"></ul>
+        </div>
+        <button id="btn-clear-history" class="btn-text" type="button" data-action="clear-history">기록 전체 삭제</button>
+      </section>
+    </main>
+
+    <!-- 하단 탭 -->
+    <nav class="tabbar" role="tablist" aria-label="화면 전환">
+      <button id="tab-today" class="tab active" type="button" role="tab" aria-selected="true" data-tab="today">
+        <span class="tab-icon">✅</span><span>오늘의 체크</span>
+      </button>
+      <button id="tab-manage" class="tab" type="button" role="tab" aria-selected="false" data-tab="manage">
+        <span class="tab-icon">🗂️</span><span>아이템 관리</span>
+      </button>
+      <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" data-tab="history">
+        <span class="tab-icon">📊</span><span>기록</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- "지금 외출하기" 팝업 -->
+  <div id="leave-modal" class="modal" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <div>
+          <p class="modal-kicker"><span class="pulse"></span>현관 태그 감지됨 (시뮬레이션)</p>
+          <h2 id="modal-title" class="modal-title">나가기 전에 잠깐! 🚪</h2>
+        </div>
+        <button class="modal-close" type="button" data-action="close-modal" aria-label="닫기">✕</button>
+      </div>
+      <div id="modal-list" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 완료 화면 -->
+  <div id="done-overlay" class="done-overlay" hidden>
+    <div class="done-card" role="dialog" aria-modal="true" aria-labelledby="done-title">
+      <div class="done-emoji">🎉</div>
+      <h2 id="done-title">다 챙겼어요!</h2>
+      <p>잘 다녀오세요 👋</p>
+      <p id="done-detail" class="done-detail"></p>
+      <button class="btn-primary" type="button" data-action="close-done">확인</button>
+    </div>
+  </div>
+
+  <!-- 짧은 안내 메시지 -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
