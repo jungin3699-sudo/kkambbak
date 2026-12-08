@@ -10,11 +10,52 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="app">
+  <!-- ===== 로그인 / 회원가입 ===== -->
+  <div id="auth-screen" class="auth" hidden>
+    <div class="auth-card">
+      <h1 class="logo auth-logo">깜빡<span class="logo-dot">.</span></h1>
+      <p class="auth-tagline">나가기 전 5초, 오늘 챙길 것만 쏙 🎒</p>
+
+      <div class="auth-tabs" role="tablist" aria-label="로그인 또는 회원가입">
+        <button type="button" class="auth-tab active" role="tab" aria-selected="true" data-auth-mode="login">로그인</button>
+        <button type="button" class="auth-tab" role="tab" aria-selected="false" data-auth-mode="signup">회원가입</button>
+      </div>
+
+      <form id="auth-form" novalidate>
+        <label class="field-label" for="auth-id">아이디</label>
+        <input id="auth-id" class="text-input" type="text" maxlength="20" autocomplete="username"
+               autocapitalize="off" spellcheck="false" placeholder="영문·숫자·_ 4~20자">
+
+        <label class="field-label" for="auth-pw">비밀번호</label>
+        <input id="auth-pw" class="text-input" type="password" maxlength="64" autocomplete="current-password"
+               placeholder="6자 이상">
+
+        <div id="birth-field" hidden>
+          <label class="field-label" for="auth-birth">생년월일</label>
+          <input id="auth-birth" class="text-input" type="date" min="1900-01-01">
+          <p id="zodiac-preview" class="zodiac-preview" aria-live="polite"></p>
+        </div>
+
+        <p id="auth-error" class="form-error" role="alert"></p>
+        <button id="auth-submit" type="submit" class="btn-primary">로그인</button>
+      </form>
+
+      <p class="auth-note">
+        🔒 서버 없이 <b>이 브라우저에만</b> 저장돼요. 비밀번호는 해시로 바꿔 보관하지만
+        실제 서비스 수준의 보안은 아니니, 다른 사이트에서 쓰는 비밀번호는 쓰지 마세요.
+      </p>
+    </div>
+  </div>
+
+  <div class="app" hidden>
     <!-- 상단 헤더 -->
     <header class="app-header">
       <h1 class="logo">깜빡<span class="logo-dot">.</span></h1>
       <span class="logo-sub">외출 체크리스트</span>
+      <div class="user-box">
+        <span id="user-chip" class="user-chip"></span>
+        <button class="btn-logout" type="button" data-action="logout">로그아웃</button>
+      </div>
     </header>
 
     <main>
@@ -134,6 +175,17 @@
       <p>잘 다녀오세요 👋</p>
       <p id="done-detail" class="done-detail"></p>
       <button class="btn-primary" type="button" data-action="close-done">확인</button>
+    </div>
+  </div>
+
+  <!-- 삭제 확인 창 (브라우저 기본 confirm 대신 사용) -->
+  <div id="confirm-dialog" class="modal confirm-modal" hidden>
+    <div class="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-msg">
+      <p id="confirm-msg" class="confirm-msg"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn-secondary" data-confirm="no">취소</button>
+        <button type="button" class="btn-primary" data-confirm="yes" id="confirm-ok">삭제</button>
+      </div>
     </div>
   </div>
 

@@ -6,25 +6,67 @@
  *
  *  1. 상수 / 상태
  *  2. 유틸리티 (날짜, 문자열)
- *  3. 데이터 저장/불러오기 (localStorage)
- *  4. 날씨 (Geolocation + Open-Meteo)
- *  5. 오늘 목록 계산
- *  6. 사용자 동작 (체크, 완료, 까먹음, 아이템 추가/삭제)
- *  7. 렌더링
- *  8. 화면 전환 / 팝업 / 안내 메시지
- *  9. 이벤트 연결 / 초기화
+ *  3. 데이터 저장/불러오기 (localStorage, 사용자별)
+ *  4. 로그인 / 회원가입
+ *  5. 별자리 / 행운의 아이템
+ *  6. 날씨 (Geolocation + Open-Meteo)
+ *  7. 오늘 목록 계산
+ *  8. 사용자 동작 (체크, 완료, 까먹음, 아이템 추가/삭제)
+ *  9. 렌더링
+ * 10. 화면 전환 / 팝업 / 확인 창 / 안내 메시지
+ * 11. 이벤트 연결 / 초기화
  * ========================================================= */
 
 
 /* ---------- 1. 상수 / 상태 ---------- */
 
-// localStorage에 쓰는 키 (다른 사이트 데이터와 섞이지 않도록 접두어 사용)
-const STORAGE_KEYS = {
+// 모든 사용자가 함께 쓰는 키
+const GLOBAL_KEYS = {
+  users: 'kkambbak.users',      // { 아이디(소문자): { id, salt, hash, birth, createdAt } }
+  session: 'kkambbak.session',  // 로그인한 아이디(소문자)
+};
+
+// 로그인 기능이 생기기 전 버전에서 쓰던 키 (첫 회원가입 때 그 사용자에게 옮겨 준다)
+const LEGACY_KEYS = {
   items: 'kkambbak.items',
   checks: 'kkambbak.checks',
   forgets: 'kkambbak.forgets',
   initialized: 'kkambbak.initialized',
 };
+
+const ID_PATTERN = /^[A-Za-z0-9_]{4,20}$/;
+const PASSWORD_MIN = 6;
+
+/*
+ * 서양 별자리: 시작 날짜(월, 일) 순서 + 행운의 아이템 후보
+ * (재미 요소이므로 아이템 목록은 자유롭게 바꿔도 된다)
+ */
+const ZODIAC_SIGNS = [
+  { name: '물병자리', symbol: '♒', start: [1, 20],
+    items: ['하늘색 손수건', '보조배터리', '민트 사탕', '작은 수첩', '은색 액세서리', '무선 이어폰'] },
+  { name: '물고기자리', symbol: '♓', start: [2, 19],
+    items: ['텀블러', '핸드크림', '파란색 볼펜', '립밤', '손거울', '좋아하는 향수'] },
+  { name: '양자리', symbol: '♈', start: [3, 21],
+    items: ['빨간 머리끈', '편한 운동화', '초콜릿', '선글라스', '에너지바', '스포츠 양말'] },
+  { name: '황소자리', symbol: '♉', start: [4, 20],
+    items: ['핸드크림', '초록색 펜', '견과류 간식', '면 손수건', '동전지갑', '향 좋은 립밤'] },
+  { name: '쌍둥이자리', symbol: '♊', start: [5, 21],
+    items: ['읽을 책 한 권', '노란 포스트잇', '껌', '유선 이어폰', '볼펜 두 자루', '카드지갑'] },
+  { name: '게자리', symbol: '♋', start: [6, 22],
+    items: ['물티슈', '가족 사진', '티백 하나', '은색 반지', '손거울', '쿠키'] },
+  { name: '사자자리', symbol: '♌', start: [7, 23],
+    items: ['선글라스', '금색 액세서리', '향수', '오렌지 사탕', '모자', '빗'] },
+  { name: '처녀자리', symbol: '♍', start: [8, 23],
+    items: ['물티슈', '메모장', '안경닦이', '비타민', '손소독제', '다이어리'] },
+  { name: '천칭자리', symbol: '♎', start: [9, 23],
+    items: ['향수', '분홍색 소품', '립밤', '손거울', '예쁜 손수건', '꽃무늬 파우치'] },
+  { name: '전갈자리', symbol: '♏', start: [10, 23],
+    items: ['검은색 볼펜', '다크초콜릿', '보조배터리', '열쇠고리', '와인색 소품', '립밤'] },
+  { name: '사수자리', symbol: '♐', start: [11, 23],
+    items: ['접이식 장바구니', '보라색 볼펜', '간식', '책갈피', '편한 운동화', '여행용 파우치'] },
+  { name: '염소자리', symbol: '♑', start: [12, 22],
+    items: ['손목시계', '다이어리', '갈색 카드지갑', '견과류', '텀블러', '계획 메모'] },
+];
 
 const DEFAULT_LOCATION = { lat: 37.5665, lon: 126.978, label: '서울 (기본 위치)' };
 const RAIN_THRESHOLD = 50;  // 강수확률(%)이 이 값 이상이면 우산 추가
@@ -43,7 +85,10 @@ const TYPE_INFO = {
 
 // 앱 전체 상태 (화면은 항상 이 값으로부터 다시 그린다)
 const state = {
-  items: [],                                  // 사용자가 등록한 아이템
+  user: null,                                 // 로그인한 사용자 { id, birth, ... }
+  authMode: 'login',                          // 'login' | 'signup'
+  weatherStarted: false,                      // 날씨는 앱을 연 뒤 한 번만 불러온다
+  items: [],                                // 사용자가 등록한 아이템
   checks: { date: '', checked: [] },          // 오늘 체크한 아이템 id 목록
   forgets: [],                                // 까먹음 기록 [{ itemId, name, date }]
   weather: { status: 'loading', data: null, locationLabel: '' },
@@ -120,29 +165,237 @@ function createSampleItems() {
   ];
 }
 
-/** 앱 시작 시 저장된 데이터를 모두 불러온다 (최초 실행이면 예시 데이터 생성) */
+/** 사용자별 저장 키: 'kkambbak.u.<아이디>.<이름>' (사용자마다 아이템·기록이 따로 저장됨) */
+function userKey(name, userKeyId = state.user.key) {
+  return `kkambbak.u.${userKeyId}.${name}`;
+}
+
+/** 로그인한 사용자의 데이터를 모두 불러온다 (처음이면 예시 데이터 생성) */
 function loadData() {
-  if (!loadJSON(STORAGE_KEYS.initialized, false)) {
+  if (!loadJSON(userKey('initialized'), false)) {
     state.items = createSampleItems();
+    state.forgets = [];
+    state.checks = { date: '', checked: [] };
     saveItems();
-    saveJSON(STORAGE_KEYS.initialized, true);
+    saveForgets();
+    saveJSON(userKey('initialized'), true);
   } else {
-    const items = loadJSON(STORAGE_KEYS.items, []);
+    const items = loadJSON(userKey('items'), []);
     state.items = Array.isArray(items) ? items : [];
+
+    const forgets = loadJSON(userKey('forgets'), []);
+    state.forgets = Array.isArray(forgets) ? forgets : [];
   }
 
-  const checks = loadJSON(STORAGE_KEYS.checks, null);
+  const checks = loadJSON(userKey('checks'), null);
   state.checks = checks && Array.isArray(checks.checked) ? checks : { date: '', checked: [] };
-
-  const forgets = loadJSON(STORAGE_KEYS.forgets, []);
-  state.forgets = Array.isArray(forgets) ? forgets : [];
 
   resetChecksIfNewDay();
 }
 
-function saveItems()   { saveJSON(STORAGE_KEYS.items, state.items); }
-function saveChecks()  { saveJSON(STORAGE_KEYS.checks, state.checks); }
-function saveForgets() { saveJSON(STORAGE_KEYS.forgets, state.forgets); }
+function saveItems()   { saveJSON(userKey('items'), state.items); }
+function saveChecks()  { saveJSON(userKey('checks'), state.checks); }
+function saveForgets() { saveJSON(userKey('forgets'), state.forgets); }
+
+/**
+ * 로그인 기능이 생기기 전에 쓰던 데이터가 있으면 새로 가입한 사용자에게 옮긴다.
+ * (기존에 쓰던 아이템·기록이 사라지지 않도록, 처음 가입하는 한 명에게만 적용)
+ */
+function migrateLegacyData(userKeyId) {
+  if (localStorage.getItem(LEGACY_KEYS.items) === null) return;
+  ['items', 'checks', 'forgets'].forEach(name => {
+    const raw = localStorage.getItem(LEGACY_KEYS[name]);
+    if (raw !== null) localStorage.setItem(userKey(name, userKeyId), raw);
+  });
+  saveJSON(userKey('initialized', userKeyId), true);
+  Object.values(LEGACY_KEYS).forEach(key => localStorage.removeItem(key));
+}
+
+
+/* ---------- 4. 로그인 / 회원가입 ---------- */
+/*
+ * 백엔드가 없으므로 계정은 이 브라우저의 localStorage에만 저장된다.
+ * 비밀번호는 원문 대신 "무작위 salt + SHA-256 해시"로 저장한다.
+ */
+
+function loadUsers() {
+  const users = loadJSON(GLOBAL_KEYS.users, {});
+  return users && typeof users === 'object' ? users : {};
+}
+
+/** 바이트 배열 → 16진수 문자열 */
+function toHex(bytes) {
+  return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** 무작위 salt 생성 (같은 비밀번호라도 사용자마다 다른 해시가 나오게 함) */
+function createSalt() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return toHex(bytes);
+}
+
+/** 비밀번호 해시. Web Crypto(SHA-256)를 쓰고, 지원하지 않는 환경에서만 간단한 해시로 대신한다 */
+async function hashPassword(password, salt) {
+  const text = `${salt}:${password}`;
+  if (window.crypto && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return toHex(new Uint8Array(digest));
+  }
+  // 대체용 (FNV-1a 변형): 보안용으로는 약하지만 원문 저장은 피한다
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    h1 = Math.imul(h1 ^ text.charCodeAt(i), 16777619);
+    h2 = Math.imul(h2 + text.charCodeAt(i), 2246822519);
+  }
+  return `weak-${(h1 >>> 0).toString(16)}${(h2 >>> 0).toString(16)}`;
+}
+
+/** 생년월일 검사: 올바른 날짜이고, 1900년 이후 ~ 오늘 이전인지 */
+function validateBirth(birth) {
+  if (!birth) return '생년월일을 입력해 주세요.';
+  const date = new Date(`${birth}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return '생년월일 형식이 올바르지 않아요.';
+  if (birth < '1900-01-01' || birth > toDateKey()) return '생년월일을 다시 확인해 주세요.';
+  return null;
+}
+
+/** 회원가입. 성공하면 사용자 객체, 실패하면 { error } */
+async function signup(id, password, birth) {
+  if (!ID_PATTERN.test(id)) return { error: '아이디는 영문·숫자·_ 4~20자로 만들어 주세요.' };
+  if (password.length < PASSWORD_MIN) return { error: `비밀번호는 ${PASSWORD_MIN}자 이상이어야 해요.` };
+  const birthError = validateBirth(birth);
+  if (birthError) return { error: birthError };
+
+  const users = loadUsers();
+  const key = id.toLowerCase();
+  if (users[key]) return { error: '이미 있는 아이디예요. 로그인해 주세요.' };
+
+  const salt = createSalt();
+  const user = { id, key, salt, hash: await hashPassword(password, salt), birth, createdAt: new Date().toISOString() };
+  users[key] = user;
+  saveJSON(GLOBAL_KEYS.users, users);
+  migrateLegacyData(key);
+  return { user };
+}
+
+/** 로그인. 성공하면 사용자 객체, 실패하면 { error } */
+async function login(id, password) {
+  if (!id || !password) return { error: '아이디와 비밀번호를 입력해 주세요.' };
+  const user = loadUsers()[id.toLowerCase()];
+  // 아이디가 없는지 비밀번호가 틀렸는지 구분하지 않고 같은 메시지를 보여준다
+  if (!user || (await hashPassword(password, user.salt)) !== user.hash) {
+    return { error: '아이디 또는 비밀번호가 맞지 않아요.' };
+  }
+  return { user };
+}
+
+/** 로그인 처리 후 앱 화면으로 전환 */
+function startSession(user) {
+  saveJSON(GLOBAL_KEYS.session, user.key);
+  state.user = user;
+  state.modalOpen = false;
+  loadData();
+  state.currentDateKey = toDateKey();
+
+  document.getElementById('auth-screen').hidden = true;
+  document.querySelector('.app').hidden = false;
+  switchTab('today');
+  renderAll();
+
+  if (!state.weatherStarted) {
+    state.weatherStarted = true;
+    loadWeather();
+  }
+}
+
+/** 로그아웃: 세션을 지우고 로그인 화면으로 */
+function logout() {
+  localStorage.removeItem(GLOBAL_KEYS.session);
+  closeModal();
+  state.user = null;
+  state.items = [];
+  state.forgets = [];
+  state.checks = { date: '', checked: [] };
+  showAuthScreen();
+  showToast('로그아웃했어요');
+}
+
+/** 로그인/회원가입 화면 표시 */
+function showAuthScreen() {
+  document.querySelector('.app').hidden = true;
+  document.getElementById('auth-screen').hidden = false;
+  document.getElementById('auth-form').reset();
+  document.getElementById('zodiac-preview').textContent = '';
+  setAuthMode('login');
+}
+
+/** 로그인 ↔ 회원가입 탭 전환 */
+function setAuthMode(mode) {
+  state.authMode = mode;
+  const isSignup = mode === 'signup';
+  document.querySelectorAll('.auth-tab').forEach(tab => {
+    const active = tab.dataset.authMode === mode;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+  document.getElementById('birth-field').hidden = !isSignup;
+  document.getElementById('auth-pw').autocomplete = isSignup ? 'new-password' : 'current-password';
+  document.getElementById('auth-submit').textContent = isSignup ? '가입하고 시작하기' : '로그인';
+  document.getElementById('auth-error').textContent = '';
+}
+
+/** 지난번에 로그인한 사용자가 있으면 그대로 이어서 쓴다 */
+function restoreSession() {
+  const key = loadJSON(GLOBAL_KEYS.session, null);
+  const user = key ? loadUsers()[key] : null;
+  if (user) {
+    startSession(user);
+  } else {
+    showAuthScreen();
+  }
+}
+
+
+/* ---------- 5. 별자리 / 행운의 아이템 ---------- */
+
+/** 생년월일('YYYY-MM-DD') → 별자리 정보 */
+function getZodiac(birth) {
+  const [, month, day] = birth.split('-').map(Number);
+  const md = month * 100 + day;
+  // 1월 1일~1월 19일은 시작 날짜가 앞선 별자리가 없으므로 염소자리
+  let sign = ZODIAC_SIGNS[ZODIAC_SIGNS.length - 1];
+  ZODIAC_SIGNS.forEach(s => {
+    if (md >= s.start[0] * 100 + s.start[1]) sign = s;
+  });
+  return sign;
+}
+
+/** 문자열 → 0 이상의 정수 (같은 입력이면 항상 같은 값) */
+function hashString(text) {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) {
+    h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+/**
+ * 오늘의 행운의 아이템: 별자리 후보 중 하나를 날짜에 따라 고른다.
+ * 하루 동안은 같은 아이템이고, 날짜가 바뀌면 달라진다.
+ */
+function getLuckyItem(date = new Date()) {
+  if (!state.user || !state.user.birth) return null;
+  const sign = getZodiac(state.user.birth);
+  const pick = sign.items[hashString(`${toDateKey(date)}|${sign.name}`) % sign.items.length];
+  return {
+    id: `lucky:${pick}`,
+    name: `🍀 ${pick}`,
+    type: 'lucky',
+    reason: `${sign.symbol} ${sign.name} 행운의 아이템`,
+  };
+}
 
 /** 저장된 체크 상태가 오늘 것이 아니면 초기화한다. 초기화했으면 true */
 function resetChecksIfNewDay() {
@@ -156,7 +409,7 @@ function resetChecksIfNewDay() {
 }
 
 
-/* ---------- 4. 날씨 ---------- */
+/* ---------- 6. 날씨 ---------- */
 
 /** Open-Meteo 날씨 코드(WMO) → 이모지 아이콘과 설명 */
 function getWeatherIcon(code) {
@@ -279,7 +532,7 @@ async function loadWeather() {
 }
 
 
-/* ---------- 5. 오늘 목록 계산 ---------- */
+/* ---------- 7. 오늘 목록 계산 ---------- */
 
 /** 오늘 날씨에 따라 자동으로 추가할 아이템 목록 (날씨 정보가 없으면 빈 배열) */
 function getWeatherItems() {
@@ -323,7 +576,7 @@ function sortByWarning(list) {
 
 /**
  * 오늘 화면에 보여줄 목록을 계산한다.
- *  - extra: 오늘만 추가된 것 (요일별 중 오늘 해당 + 일회성 + 날씨 규칙)
+ *  - extra: 오늘의 추천 (요일별 중 오늘 해당 + 일회성 + 날씨 규칙 + 별자리 행운의 아이템)
  *  - daily: 매일 챙기는 것 (항상)
  */
 function getTodayList(date = new Date()) {
@@ -339,13 +592,16 @@ function getTodayList(date = new Date()) {
   });
   extra.push(...getWeatherItems());
 
+  const lucky = getLuckyItem(date);
+  if (lucky) extra.push(lucky);
+
   const daily = state.items.filter(item => item.type === 'always').map(item => ({ ...item, reason: '' }));
 
   return { extra: sortByWarning(extra), daily: sortByWarning(daily) };
 }
 
 
-/* ---------- 6. 사용자 동작 ---------- */
+/* ---------- 8. 사용자 동작 ---------- */
 
 /** 항목 체크/해제 */
 function toggleCheck(id) {
@@ -419,11 +675,15 @@ function addItem(name, type, days) {
   return null;
 }
 
-/** 아이템 삭제 (확인 후) */
-function deleteItem(id) {
+/**
+ * 아이템 삭제 (앱 안의 확인 창을 거친 뒤)
+ * ※ 브라우저 기본 confirm()은 일부 브라우저·앱 내장 브라우저에서 창을 띄우지 않고
+ *   바로 '취소'를 돌려줘서 삭제가 안 되는 문제가 있었기 때문에 직접 만든 확인 창을 쓴다.
+ */
+async function deleteItem(id) {
   const item = state.items.find(i => i.id === id);
   if (!item) return;
-  if (!confirm(`'${item.name}'을(를) 삭제할까요?`)) return;
+  if (!(await askConfirm(`'${item.name}'을(를) 삭제할까요?`, '삭제'))) return;
 
   state.items = state.items.filter(i => i.id !== id);
   state.checks.checked = state.checks.checked.filter(cid => cid !== id);
@@ -434,9 +694,9 @@ function deleteItem(id) {
 }
 
 /** 까먹음 기록 전체 삭제 */
-function clearHistory() {
+async function clearHistory() {
   if (state.forgets.length === 0) return;
-  if (!confirm('까먹은 기록을 모두 지울까요?')) return;
+  if (!(await askConfirm('까먹은 기록을 모두 지울까요?', '모두 지우기'))) return;
   state.forgets = [];
   saveForgets();
   renderAll();
@@ -444,13 +704,20 @@ function clearHistory() {
 }
 
 
-/* ---------- 7. 렌더링 ---------- */
+/* ---------- 9. 렌더링 ---------- */
 
-/** 오늘 날짜와 요일 표시 */
+/** 오늘 날짜·요일과 헤더의 사용자 정보(아이디 + 별자리) 표시 */
 function renderHeader() {
   const now = new Date();
   document.getElementById('today-date').textContent = `${now.getMonth() + 1}월 ${now.getDate()}일`;
   document.getElementById('today-weekday').textContent = `${WEEKDAY_NAMES[now.getDay()]}요일`;
+
+  const chip = document.getElementById('user-chip');
+  if (state.user) {
+    const sign = getZodiac(state.user.birth);
+    chip.textContent = `${sign.symbol} ${state.user.id}`;
+    chip.title = `${state.user.id}님 · ${sign.name}`;
+  }
 }
 
 /** 날씨 요약 영역 표시 (불러오는 중 / 실패 / 성공) */
@@ -542,7 +809,7 @@ function renderChecklistHTML() {
   let html = '';
 
   if (extra.length) {
-    html += renderSectionHTML('✨ 오늘 추가된 것', 'extra', extra, checkedSet);
+    html += renderSectionHTML('✨ 오늘의 추천', 'extra', extra, checkedSet);
   } else {
     html += '<p class="same-as-usual">👌 오늘은 평소와 같아요</p>';
   }
@@ -633,7 +900,7 @@ function renderAll() {
 }
 
 
-/* ---------- 8. 화면 전환 / 팝업 / 안내 메시지 ---------- */
+/* ---------- 10. 화면 전환 / 팝업 / 확인 창 / 안내 메시지 ---------- */
 
 /** 하단 탭 전환 */
 function switchTab(name) {
@@ -687,6 +954,31 @@ function hideDoneOverlay() {
   document.body.classList.remove('no-scroll');
 }
 
+let confirmResolver = null;
+
+/**
+ * 앱 안에서 띄우는 확인 창. 사용자가 고른 결과를 true/false로 돌려준다.
+ * 사용 예: if (await askConfirm('삭제할까요?', '삭제')) { ... }
+ */
+function askConfirm(message, okLabel = '확인') {
+  closeConfirm(false); // 혹시 열려 있던 창은 '취소'로 정리
+  document.getElementById('confirm-msg').textContent = message;
+  const okButton = document.getElementById('confirm-ok');
+  okButton.textContent = okLabel;
+  document.getElementById('confirm-dialog').hidden = false;
+  okButton.focus();
+  return new Promise(resolve => { confirmResolver = resolve; });
+}
+
+/** 확인 창을 닫고 결과를 전달 */
+function closeConfirm(result) {
+  if (!confirmResolver) return;
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  document.getElementById('confirm-dialog').hidden = true;
+  resolve(result);
+}
+
 let toastTimer = null;
 
 /** 화면 아래에 잠깐 뜨는 안내 메시지 */
@@ -699,7 +991,7 @@ function showToast(message) {
 }
 
 
-/* ---------- 9. 이벤트 연결 / 초기화 ---------- */
+/* ---------- 11. 이벤트 연결 / 초기화 ---------- */
 
 /** data-action 속성을 가진 버튼 클릭을 한 곳에서 처리 (이벤트 위임) */
 function handleActionClick(event) {
@@ -716,7 +1008,53 @@ function handleActionClick(event) {
     case 'close-done':    hideDoneOverlay(); break;
     case 'delete-item':   deleteItem(id); break;
     case 'clear-history': clearHistory(); break;
+    case 'logout':        logout(); break;
   }
+}
+
+/** 로그인/회원가입 폼 동작 연결 */
+function setupAuthForm() {
+  const form = document.getElementById('auth-form');
+  const idInput = document.getElementById('auth-id');
+  const pwInput = document.getElementById('auth-pw');
+  const birthInput = document.getElementById('auth-birth');
+  const errorEl = document.getElementById('auth-error');
+  const preview = document.getElementById('zodiac-preview');
+  const submit = document.getElementById('auth-submit');
+
+  document.querySelectorAll('.auth-tab').forEach(tab => {
+    tab.addEventListener('click', () => setAuthMode(tab.dataset.authMode));
+  });
+
+  // 생년월일을 고르면 바로 별자리를 보여준다
+  birthInput.max = toDateKey();
+  birthInput.addEventListener('input', () => {
+    const valid = !validateBirth(birthInput.value);
+    const sign = valid ? getZodiac(birthInput.value) : null;
+    preview.textContent = sign ? `${sign.symbol} ${sign.name}예요! 매일 행운의 아이템을 추천해 드릴게요.` : '';
+  });
+
+  form.addEventListener('input', () => { errorEl.textContent = ''; });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const id = idInput.value.trim();
+    const password = pwInput.value;
+
+    submit.disabled = true;
+    const result = state.authMode === 'signup'
+      ? await signup(id, password, birthInput.value)
+      : await login(id, password);
+    submit.disabled = false;
+
+    if (result.error) {
+      errorEl.textContent = `⚠️ ${result.error}`;
+      return;
+    }
+    const welcome = state.authMode === 'signup' ? '가입을 환영해요' : '다시 만나서 반가워요';
+    startSession(result.user);
+    showToast(`${result.user.id}님, ${welcome} 👋`);
+  });
 }
 
 /** 아이템 추가 폼 동작 연결 */
@@ -756,6 +1094,7 @@ function setupForm() {
 
 /** 날짜가 바뀌었는지 확인하고, 바뀌었으면 체크 초기화 + 화면/날씨 갱신 */
 function checkDateChange() {
+  if (!state.user) return;
   const today = toDateKey();
   if (today === state.currentDateKey) return;
   state.currentDateKey = today;
@@ -780,11 +1119,21 @@ function setupEvents() {
     if (event.target.id === 'done-overlay') hideDoneOverlay();
   });
 
+  // 확인 창: 버튼 또는 바깥 클릭
+  document.getElementById('confirm-dialog').addEventListener('click', event => {
+    const button = event.target.closest('[data-confirm]');
+    if (button) closeConfirm(button.dataset.confirm === 'yes');
+    else if (event.target.id === 'confirm-dialog') closeConfirm(false);
+  });
+
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      hideDoneOverlay();
-      closeModal();
+    if (event.key !== 'Escape') return;
+    if (confirmResolver) {      // 확인 창이 열려 있으면 그것만 닫는다
+      closeConfirm(false);
+      return;
     }
+    hideDoneOverlay();
+    closeModal();
   });
 
   // 앱을 켜 둔 채 자정이 지나거나, 다음 날 다시 열었을 때 체크 초기화
@@ -794,15 +1143,13 @@ function setupEvents() {
   });
 
   setupForm();
+  setupAuthForm();
 }
 
-/** 앱 시작 */
+/** 앱 시작: 이벤트를 연결하고, 로그인 상태에 따라 앱 또는 로그인 화면을 보여준다 */
 function init() {
-  loadData();
-  state.currentDateKey = toDateKey();
   setupEvents();
-  renderAll();
-  loadWeather();
+  restoreSession();
 }
 
 document.addEventListener('DOMContentLoaded', init);
