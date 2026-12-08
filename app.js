@@ -89,7 +89,8 @@ const state = {
   authMode: 'login',                          // 'login' | 'signup'
   weatherStarted: false,                      // 날씨는 앱을 연 뒤 한 번만 불러온다
   items: [],                                // 사용자가 등록한 아이템
-  checks: { date: '', checked: [] },          // 오늘 체크한 아이템 id 목록
+  checks: { date: '', checked: [] },          // 외출 체크리스트에서 체크한 아이템 id 목록
+  picks: { date: '', ids: [] },               // 오늘의 추천에서 '목록에 추가'한 아이템 id 목록
   forgets: [],                                // 까먹음 기록 [{ itemId, name, date }]
   weather: { status: 'loading', data: null, locationLabel: '' },
   modalOpen: false,
@@ -190,12 +191,47 @@ function loadData() {
   const checks = loadJSON(userKey('checks'), null);
   state.checks = checks && Array.isArray(checks.checked) ? checks : { date: '', checked: [] };
 
-  resetChecksIfNewDay();
+  const picks = loadJSON(userKey('picks'), null);
+  state.picks = picks && Array.isArray(picks.ids) ? picks : { date: '', ids: [] };
+
+  // 예전 버전에서 만든 일회성 아이템에는 날짜가 없으므로 오늘 추가한 것으로 본다
+  let changed = false;
+  state.items.forEach(item => {
+    if (item.type === 'once' && !item.createdDate) {
+      item.createdDate = toDateKey();
+      changed = true;
+    }
+  });
+  if (changed) saveItems();
+
+  resetDailyIfNewDay();
 }
 
 function saveItems()   { saveJSON(userKey('items'), state.items); }
 function saveChecks()  { saveJSON(userKey('checks'), state.checks); }
 function saveForgets() { saveJSON(userKey('forgets'), state.forgets); }
+function savePicks()   { saveJSON(userKey('picks'), state.picks); }
+
+/**
+ * 날짜가 바뀌었으면 하루 단위 데이터를 정리한다.
+ *  - 외출 체크 상태 초기화
+ *  - 오늘의 추천에서 목록에 추가한 것 초기화
+ *  - 오늘이 아닌 날 추가한 일회성 아이템 자동 삭제
+ */
+function resetDailyIfNewDay() {
+  const today = toDateKey();
+  if (state.checks.date !== today) {
+    state.checks = { date: today, checked: [] };
+    saveChecks();
+  }
+  if (state.picks.date !== today) {
+    state.picks = { date: today, ids: [] };
+    savePicks();
+  }
+  const before = state.items.length;
+  state.items = state.items.filter(item => item.type !== 'once' || item.createdDate === today);
+  if (state.items.length !== before) saveItems();
+}
 
 /**
  * 로그인 기능이 생기기 전에 쓰던 데이터가 있으면 새로 가입한 사용자에게 옮긴다.
@@ -397,16 +433,6 @@ function getLuckyItem(date = new Date()) {
   };
 }
 
-/** 저장된 체크 상태가 오늘 것이 아니면 초기화한다. 초기화했으면 true */
-function resetChecksIfNewDay() {
-  const today = toDateKey();
-  if (state.checks.date !== today) {
-    state.checks = { date: today, checked: [] };
-    saveChecks();
-    return true;
-  }
-  return false;
-}
 
 
 /* ---------- 6. 날씨 ---------- */
@@ -574,38 +600,79 @@ function sortByWarning(list) {
     });
 }
 
+/** 오늘의 추천 후보: 날씨 규칙 아이템 + 별자리 행운의 아이템 */
+function getRecommendationCandidates(date = new Date()) {
+  const candidates = [...getWeatherItems()];
+  const lucky = getLuckyItem(date);
+  if (lucky) candidates.push(lucky);
+  return candidates;
+}
+
 /**
  * 오늘 화면에 보여줄 목록을 계산한다.
- *  - extra: 오늘의 추천 (요일별 중 오늘 해당 + 일회성 + 날씨 규칙 + 별자리 행운의 아이템)
- *  - daily: 매일 챙기는 것 (항상)
+ *  - list: 오늘의 목록 (외출할 때 체크할 물건)
+ *      · 항상 아이템
+ *      · 요일별 아이템 중 오늘 요일에 해당하는 것 (자동)
+ *      · 오늘 추가한 일회성 아이템 (자동, 날짜가 바뀌면 삭제됨)
+ *      · 오늘의 추천에서 '목록에 추가'한 것
+ *  - recommendations: 오늘의 추천 중 아직 목록에 추가하지 않은 것
  */
 function getTodayList(date = new Date()) {
   const dow = date.getDay();
-  const extra = [];
+  const today = toDateKey(date);
+  const picked = new Set(state.picks.ids);
+  const candidates = getRecommendationCandidates(date);
 
+  // 평소와 다른 물건(요일별·일회성·추천에서 추가)은 앞쪽에 강조해서 보여준다
+  const special = [];
   state.items.forEach(item => {
     if (item.type === 'weekly' && item.days.includes(dow)) {
-      extra.push({ ...item, reason: `📅 ${formatDays(item.days)}` });
-    } else if (item.type === 'once') {
-      extra.push({ ...item, reason: '1️⃣ 이번 한 번만' });
+      special.push({ ...item, reason: `📅 ${formatDays(item.days)}` });
+    } else if (item.type === 'once' && item.createdDate === today) {
+      special.push({ ...item, reason: '1️⃣ 오늘만' });
     }
   });
-  extra.push(...getWeatherItems());
+  candidates
+    .filter(item => picked.has(item.id))
+    .forEach(item => special.push({ ...item, picked: true }));
 
-  const lucky = getLuckyItem(date);
-  if (lucky) extra.push(lucky);
+  const always = state.items
+    .filter(item => item.type === 'always')
+    .map(item => ({ ...item, reason: '' }));
 
-  const daily = state.items.filter(item => item.type === 'always').map(item => ({ ...item, reason: '' }));
-
-  return { extra: sortByWarning(extra), daily: sortByWarning(daily) };
+  return {
+    list: sortByWarning([...special, ...always]),
+    recommendations: candidates.filter(item => !picked.has(item.id)),
+  };
 }
 
 
 /* ---------- 8. 사용자 동작 ---------- */
 
-/** 항목 체크/해제 */
+/** 오늘의 추천에서 '목록에 추가' */
+function pickRecommendation(id) {
+  resetDailyIfNewDay();
+  const item = getRecommendationCandidates().find(i => i.id === id);
+  if (!item) return;
+  if (!state.picks.ids.includes(id)) state.picks.ids.push(id);
+  savePicks();
+  state.lastToggledId = id;
+  renderToday();
+  showToast(`'${item.name}' 오늘의 목록에 추가했어요`);
+}
+
+/** 추천에서 추가했던 아이템을 오늘의 목록에서 빼기 (다시 추천으로 돌아감) */
+function unpickRecommendation(id) {
+  state.picks.ids = state.picks.ids.filter(pid => pid !== id);
+  state.checks.checked = state.checks.checked.filter(cid => cid !== id);
+  savePicks();
+  saveChecks();
+  renderToday();
+}
+
+/** 외출 체크리스트에서 항목 체크/해제 */
 function toggleCheck(id) {
-  resetChecksIfNewDay();
+  resetDailyIfNewDay();
   const checked = state.checks.checked;
   const index = checked.indexOf(id);
   if (index >= 0) {
@@ -620,31 +687,26 @@ function toggleCheck(id) {
 
 /**
  * "다 챙겼어요" 처리
- *  - 모든 항목이 체크되어 있어야만 동작
- *  - 일회성 아이템 삭제 → 체크 초기화 → 완료 화면 표시
+ *  - 오늘의 목록이 모두 체크되어 있어야만 동작
+ *  - 체크 초기화 → 팝업 닫기 → 완료 화면 표시
+ *  (일회성 아이템은 그날 하루 동안 유지되고, 날짜가 바뀌면 자동 삭제된다)
  */
 function completeOuting() {
-  const { extra, daily } = getTodayList();
-  const all = [...extra, ...daily];
+  const { list } = getTodayList();
   const checked = new Set(state.checks.checked);
-  if (all.length === 0 || all.some(item => !checked.has(item.id))) return;
-
-  const onceItems = state.items.filter(item => item.type === 'once');
-  state.items = state.items.filter(item => item.type !== 'once');
-  saveItems();
+  if (list.length === 0 || list.some(item => !checked.has(item.id))) return;
 
   state.checks = { date: toDateKey(), checked: [] };
   saveChecks();
 
   closeModal();
   renderAll();
-  showDoneOverlay(onceItems);
+  showDoneOverlay(list.length);
 }
 
 /** "까먹었어요" — 해당 아이템의 까먹은 횟수 +1, 날짜 기록 */
 function recordForget(id) {
-  const { extra, daily } = getTodayList();
-  const item = [...extra, ...daily].find(i => i.id === id);
+  const item = getTodayList().list.find(i => i.id === id);
   if (!item) return;
 
   state.forgets.push({ itemId: id, name: item.name, date: new Date().toISOString() });
@@ -664,12 +726,9 @@ function addItem(name, type, days) {
   if (!TYPE_INFO[type]) return '종류를 선택해 주세요.';
   if (type === 'weekly' && days.length === 0) return '요일별 아이템은 요일을 하나 이상 골라 주세요.';
 
-  state.items.push({
-    id: createId(),
-    name: trimmed,
-    type,
-    days: type === 'weekly' ? days : [],
-  });
+  const item = { id: createId(), name: trimmed, type, days: type === 'weekly' ? days : [] };
+  if (type === 'once') item.createdDate = toDateKey(); // 이 날짜에만 오늘의 목록에 표시
+  state.items.push(item);
   saveItems();
   renderAll();
   return null;
@@ -748,17 +807,102 @@ function renderWeather() {
     <div class="weather-loc">${escapeHTML(locationLabel)}</div>`;
 }
 
-/** 체크 항목 하나의 HTML */
+/** 항목 아래에 붙는 사유 문구 (⚠ 까먹은 횟수 + 요일·일회성·날씨·별자리 사유) */
+function renderReasonHTML(item, className) {
+  const reasons = [];
+  if (item.forgetCount >= WARNING_COUNT) {
+    reasons.push(`<span class="warn-badge">⚠ ${item.forgetCount}번 까먹음</span>`);
+  }
+  if (item.reason) reasons.push(escapeHTML(item.reason));
+  return reasons.length ? `<span class="${className}">${reasons.join(' · ')}</span>` : '';
+}
+
+/** 오늘의 목록 한 줄 (체크박스 없이 보기만, 추천에서 추가한 것은 '빼기' 버튼) */
+function renderListItemHTML(item) {
+  const isWarn = item.forgetCount >= WARNING_COUNT;
+  const classes = ['list-item'];
+  if (item.reason) classes.push('special');
+  if (item.id === state.lastToggledId) classes.push('added');
+
+  return `
+    <li class="${classes.join(' ')}">
+      <span class="list-text">
+        <span class="list-name">${isWarn ? '⚠ ' : ''}${escapeHTML(item.name)}</span>
+        ${renderReasonHTML(item, 'list-reason')}
+      </span>
+      ${item.picked ? `<button class="btn-unpick" type="button" data-action="unpick" data-id="${escapeHTML(item.id)}"
+              aria-label="${escapeHTML(item.name)} 목록에서 빼기">빼기</button>` : ''}
+    </li>`;
+}
+
+/** 오늘의 추천 한 줄 ('목록에 추가' 버튼) */
+function renderRecommendationHTML(item) {
+  return `
+    <li class="rec-item">
+      <span class="list-text">
+        <span class="list-name">${escapeHTML(item.name)}</span>
+        <span class="list-reason">${escapeHTML(item.reason)}</span>
+      </span>
+      <button class="btn-pick" type="button" data-action="pick" data-id="${escapeHTML(item.id)}"
+              aria-label="${escapeHTML(item.name)} 오늘의 목록에 추가">＋ 목록에 추가</button>
+    </li>`;
+}
+
+/** '오늘의 체크' 탭 HTML: 오늘의 목록 + 오늘의 추천 + 지금 외출하기 버튼 */
+function renderTodayHTML() {
+  const { list, recommendations } = getTodayList();
+
+  const listHTML = list.length
+    ? `<ul class="plain-list">${list.map(renderListItemHTML).join('')}</ul>`
+    : `<div class="empty-state">
+         <span class="big">🫙</span>
+         오늘 챙길 물건이 없어요.<br>아이템 관리에서 추가하거나 아래 추천에서 골라 보세요.
+       </div>`;
+
+  let recHTML;
+  if (recommendations.length) {
+    recHTML = `<ul class="plain-list">${recommendations.map(renderRecommendationHTML).join('')}</ul>`;
+  } else if (state.weather.status === 'loading') {
+    recHTML = '<p class="rec-empty">⏳ 날씨를 확인하고 있어요…</p>';
+  } else if (state.picks.ids.length) {
+    recHTML = '<p class="rec-empty">👍 추천을 모두 목록에 담았어요</p>';
+  } else {
+    recHTML = '<p class="rec-empty">오늘은 추천할 물건이 없어요</p>';
+  }
+
+  return `
+    <section class="section section-list">
+      <div class="section-head">
+        <h3 class="section-title">📋 오늘의 목록</h3>
+        <span class="section-count">${list.length}개</span>
+      </div>
+      ${listHTML}
+    </section>
+
+    <section class="section section-rec">
+      <div class="section-head">
+        <h3 class="section-title">✨ 오늘의 추천</h3>
+        <span class="section-count">날씨 · 별자리</span>
+      </div>
+      ${recHTML}
+    </section>
+
+    <div class="done-bar">
+      <button class="btn-done" type="button" data-action="open-modal">
+        🚪 지금 외출하기
+        <small>${list.length ? `${list.length}개 챙겼는지 확인하기` : '현관 NFC 태그 시뮬레이션'}</small>
+      </button>
+    </div>`;
+}
+
+/** 외출 체크리스트의 체크 항목 하나 */
 function renderCheckItemHTML(item, checkedSet) {
   const isChecked = checkedSet.has(item.id);
   const isWarn = item.forgetCount >= WARNING_COUNT;
   const classes = ['check-item'];
+  if (item.reason) classes.push('special');
   if (isChecked) classes.push('checked');
   if (item.id === state.lastToggledId) classes.push('pop');
-
-  const reasons = [];
-  if (isWarn) reasons.push(`<span class="warn-badge">⚠ ${item.forgetCount}번 까먹음</span>`);
-  if (item.reason) reasons.push(escapeHTML(item.reason));
 
   return `
     <li class="${classes.join(' ')}">
@@ -767,7 +911,7 @@ function renderCheckItemHTML(item, checkedSet) {
         <span class="check-box" aria-hidden="true">✓</span>
         <span class="check-text">
           <span class="check-name">${isWarn ? '⚠ ' : ''}${escapeHTML(item.name)}</span>
-          ${reasons.length ? `<span class="check-reason">${reasons.join(' · ')}</span>` : ''}
+          ${renderReasonHTML(item, 'check-reason')}
         </span>
       </button>
       <button class="forget-btn" type="button" data-action="forget" data-id="${escapeHTML(item.id)}"
@@ -775,49 +919,34 @@ function renderCheckItemHTML(item, checkedSet) {
     </li>`;
 }
 
-/** 섹션(제목 + 항목 목록) HTML */
-function renderSectionHTML(title, kind, list, checkedSet) {
-  const done = list.filter(item => checkedSet.has(item.id)).length;
+/** '지금 외출하기' 팝업의 체크리스트 HTML (오늘의 목록을 하나씩 체크) */
+function renderChecklistHTML() {
+  const { list } = getTodayList();
+  const checkedSet = new Set(state.checks.checked);
+
+  if (list.length === 0) {
+    return `
+      <div class="empty-state">
+        <span class="big">🫙</span>
+        오늘의 목록이 비어 있어요.<br>닫고 오늘의 추천이나 아이템 관리에서 추가해 보세요.
+      </div>`;
+  }
+
+  const remaining = list.filter(item => !checkedSet.has(item.id)).length;
+  const done = list.length - remaining;
+  const percent = Math.round((done / list.length) * 100);
+
   return `
-    <section class="section section-${kind}">
+    <section class="section">
       <div class="section-head">
-        <h3 class="section-title">${title}</h3>
+        <h3 class="section-title">🎒 챙겼는지 하나씩 눌러 보세요</h3>
         <span class="section-count">${done}/${list.length}</span>
       </div>
       <ul class="check-list">
         ${list.map(item => renderCheckItemHTML(item, checkedSet)).join('')}
       </ul>
-    </section>`;
-}
+    </section>
 
-/** 오늘의 체크리스트 전체 HTML (메인 화면과 외출 팝업에서 함께 사용) */
-function renderChecklistHTML() {
-  const { extra, daily } = getTodayList();
-  const all = [...extra, ...daily];
-  const checkedSet = new Set(state.checks.checked);
-
-  if (all.length === 0) {
-    return `
-      <div class="empty-state">
-        <span class="big">🫙</span>
-        챙길 물건이 아직 없어요.<br>아이템 관리 탭에서 추가해 보세요.
-      </div>`;
-  }
-
-  const remaining = all.filter(item => !checkedSet.has(item.id)).length;
-  const percent = Math.round(((all.length - remaining) / all.length) * 100);
-  let html = '';
-
-  if (extra.length) {
-    html += renderSectionHTML('✨ 오늘의 추천', 'extra', extra, checkedSet);
-  } else {
-    html += '<p class="same-as-usual">👌 오늘은 평소와 같아요</p>';
-  }
-  if (daily.length) {
-    html += renderSectionHTML('🎒 매일 챙기는 것', 'daily', daily, checkedSet);
-  }
-
-  html += `
     <div class="done-bar">
       <div class="progress" aria-hidden="true"><div class="progress-fill" style="width:${percent}%"></div></div>
       <button class="btn-done" type="button" data-action="done" ${remaining > 0 ? 'disabled' : ''}>
@@ -825,15 +954,13 @@ function renderChecklistHTML() {
         ${remaining > 0 ? `<small>${remaining}개 남았어요</small>` : ''}
       </button>
     </div>`;
-  return html;
 }
 
-/** 오늘의 체크 화면(그리고 열려 있다면 외출 팝업)을 다시 그린다 */
+/** 오늘의 체크 탭(그리고 열려 있다면 외출 체크리스트 팝업)을 다시 그린다 */
 function renderToday() {
-  const html = renderChecklistHTML();
-  document.getElementById('today-list').innerHTML = html;
+  document.getElementById('today-list').innerHTML = renderTodayHTML();
   if (state.modalOpen) {
-    document.getElementById('modal-list').innerHTML = html;
+    document.getElementById('modal-list').innerHTML = renderChecklistHTML();
   }
   state.lastToggledId = null; // 애니메이션은 한 번만
 }
@@ -936,12 +1063,9 @@ function closeModal() {
 
 let doneTimer = null;
 
-/** 완료 화면 표시 (정리한 일회성 아이템 안내 포함, 4초 뒤 자동으로 닫힘) */
-function showDoneOverlay(onceItems) {
-  const detail = document.getElementById('done-detail');
-  detail.textContent = onceItems.length
-    ? `일회성 ${onceItems.length}개(${onceItems.map(i => i.name).join(', ')})를 목록에서 정리했어요`
-    : '';
+/** 완료 화면 표시 (챙긴 개수 안내, 4초 뒤 자동으로 닫힘) */
+function showDoneOverlay(count) {
+  document.getElementById('done-detail').textContent = `오늘의 목록 ${count}개를 모두 챙겼어요`;
   document.getElementById('done-overlay').hidden = false;
   document.body.classList.add('no-scroll');
   clearTimeout(doneTimer);
@@ -1000,6 +1124,8 @@ function handleActionClick(event) {
   const { action, id } = target.dataset;
 
   switch (action) {
+    case 'pick':          pickRecommendation(id); break;
+    case 'unpick':        unpickRecommendation(id); break;
     case 'toggle':        toggleCheck(id); break;
     case 'forget':        recordForget(id); break;
     case 'done':          completeOuting(); break;
@@ -1098,7 +1224,7 @@ function checkDateChange() {
   const today = toDateKey();
   if (today === state.currentDateKey) return;
   state.currentDateKey = today;
-  resetChecksIfNewDay();
+  resetDailyIfNewDay();
   renderAll();
   loadWeather();
 }

@@ -142,28 +142,79 @@ main { padding: 4px 16px 24px; }
 .weather-loc { font-size: 11px; color: var(--text-faint); }
 .weather-msg { font-size: 13px; color: var(--text-sub); }
 
-/* ---------- 지금 외출하기 버튼 ---------- */
-.btn-leave {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  min-height: 60px;
-  margin-bottom: 18px;
-  padding: 10px;
-  border: 2px dashed var(--accent-line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  font-size: 17px;
-  font-weight: 700;
-  transition: border-color 0.15s, transform 0.1s;
-}
-.btn-leave:hover { border-color: var(--accent); }
-.btn-leave:active { transform: scale(0.98); }
-.btn-leave-sub { font-size: 11px; font-weight: 500; color: var(--text-faint); }
-
-/* ---------- 체크리스트 ---------- */
+/* ---------- 오늘의 목록 / 오늘의 추천 ---------- */
 .section { margin-bottom: 20px; }
+
+.plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+
+.list-item, .rec-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 10px 12px 10px 16px;
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+/* 평소와 다른 물건(요일별·일회성·추천에서 추가) 강조 */
+.list-item.special {
+  background: var(--accent-soft);
+  box-shadow: inset 4px 0 0 var(--accent), var(--shadow);
+}
+.list-item.added { animation: slideIn 0.35s ease; }
+@keyframes slideIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.list-text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.list-name { font-size: 17px; font-weight: 600; word-break: break-all; }
+.list-reason { margin-top: 2px; font-size: 13px; font-weight: 600; color: var(--accent-dark); }
+
+.rec-item { background: transparent; box-shadow: none; border: 1.5px dashed var(--accent-line); }
+.rec-item .list-reason { color: var(--text-sub); }
+
+.btn-pick {
+  flex: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 0.15s, transform 0.1s;
+}
+.btn-pick:hover { background: var(--accent-dark); }
+.btn-pick:active { transform: scale(0.95); }
+
+.btn-unpick {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-sub);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.btn-unpick:hover { color: var(--accent-dark); }
+
+.rec-empty {
+  margin: 0;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-sub);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* ---------- 외출 체크리스트 ---------- */
 
 .section-head {
   display: flex;
@@ -173,18 +224,6 @@ main { padding: 4px 16px 24px; }
 }
 .section-title { margin: 0; font-size: 15px; font-weight: 700; }
 .section-count { font-size: 12px; color: var(--text-sub); }
-
-.section-extra .section-title { color: var(--accent-dark); }
-
-.same-as-usual {
-  margin: 0 0 20px;
-  padding: 14px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text-sub);
-  font-size: 14px;
-  text-align: center;
-}
 
 .check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 
@@ -198,8 +237,8 @@ main { padding: 4px 16px 24px; }
   transition: opacity 0.2s, background 0.2s;
 }
 
-/* "오늘 추가된 것" 강조 */
-.section-extra .check-item {
+/* 평소와 다른 물건 강조 */
+.check-item.special {
   background: var(--accent-soft);
   box-shadow: inset 4px 0 0 var(--accent), var(--shadow);
 }
@@ -234,7 +273,6 @@ main { padding: 4px 16px 24px; }
 .check-text { display: flex; flex-direction: column; min-width: 0; }
 .check-name { font-size: 17px; font-weight: 600; word-break: break-all; }
 .check-reason { margin-top: 2px; font-size: 13px; color: var(--accent-dark); font-weight: 600; }
-.section-daily .check-reason { color: var(--text-sub); }
 .warn-badge { color: var(--accent-dark); }
 
 .check-item.checked { opacity: 0.55; }
